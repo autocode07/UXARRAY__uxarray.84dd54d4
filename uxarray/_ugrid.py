@@ -22,16 +22,6 @@ def _read_ugrid(xr_ds, var_names_dict):
 
     coord_names = xr_ds[base_xarray_var].node_coordinates.split()
 
-    if len(coord_names) == 1:
-        var_names_dict["Mesh2_node_x"] = coord_names[0]
-    elif len(coord_names) == 2:
-        var_names_dict["Mesh2_node_x"] = coord_names[0]
-        var_names_dict["Mesh2_node_y"] = coord_names[1]
-    elif len(coord_names) == 3:
-        var_names_dict["Mesh2_node_x"] = coord_names[0]
-        var_names_dict["Mesh2_node_y"] = coord_names[1]
-        var_names_dict["Mesh2_node_z"] = coord_names[2]
-
     # set #nodes use x coordinates, y or z will be the same and can also be used
     coord_dim_name = xr_ds[var_names_dict["Mesh2_node_x"]].dims
     var_names_dict["nMesh2_node"] = coord_dim_name[0]
