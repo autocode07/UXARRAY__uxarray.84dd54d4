@@ -14,141 +14,99 @@ def _read_exodus(ext_ds, ds_var_names):
     Parameters: xarray.Dataset, required
     Returns: ugrid aware xarray.Dataset
     """
-
-    # Not loading specific variables.
-    # as there is no way to know number of face types etc. without loading
-    # connect1, connect2, connect3, etc..
-    ds = xr.Dataset()
-
-    # populate ds
-    # self.__init_mesh2__()
-    ds["Mesh2"] = xr.DataArray(
-        attrs={
-            "cf_role": "mesh_topology",
-            "long_name": "Topology data of unstructured mesh",
-            "topology_dimension": -1,
-            "node_coordinates": "Mesh2_node_x Mesh2_node_y Mesh2_node_z",
-            "node_dimension": "nMesh2_node",
-            "face_node_connectivity": "Mesh2_face_nodes",
-            "face_dimension": "nMesh2_face"
-        })
-
-    # find max face nodes
-    max_face_nodes = 0
-    for dim in ext_ds.dims:
-        if "num_nod_per_el" in dim:
-            if ext_ds.dims[dim] > max_face_nodes:
-                max_face_nodes = ext_ds.dims[dim]
-
-    # create an empty conn array for storing all blk face_nodes_data
-    conn = np.empty((0, max_face_nodes))
-
-    for key, value in ext_ds.variables.items():
-        if key == "qa_records":
-            # TODO: Use the data here for Mesh2 construct, if required.
-            pass
-        elif key == "coord":
-            ds.Mesh2.attrs['topology_dimension'] = INT_DTYPE(
-                ext_ds.dims['num_dim'])
-            ds["Mesh2_node_x"] = xr.DataArray(
-                data=ext_ds.coord[0],
-                dims=["nMesh2_node"],
-                attrs={
-                    "standard_name": "longitude",
-                    "long_name": "longitude of mesh nodes",
-                    "units": "degrees_east",
-                })
-            ds["Mesh2_node_y"] = xr.DataArray(
-                data=ext_ds.coord[1],
-                dims=["nMesh2_node"],
-                attrs={
-                    "standard_name": "lattitude",
-                    "long_name": "latitude of mesh nodes",
-                    "units": "degrees_north",
-                })
-            if ext_ds.dims['num_dim'] > 2:
-                ds["Mesh2_node_z"] = xr.DataArray(
-                    data=ext_ds.coord[2],
-                    dims=["nMesh2_node"],
-                    attrs={
-                        "standard_name": "spherical",
-                        "long_name": "elevation",
-                        "units": "degree",
-                    })
-        elif key == "coordx":
-            ds["Mesh2_node_x"] = xr.DataArray(
-                data=ext_ds.coordx,
-                dims=["nMesh2_node"],
-                attrs={
-                    "standard_name": "longitude",
-                    "long_name": "longitude of mesh nodes",
-                    "units": "degrees_east",
-                })
-        elif key == "coordy":
-            ds["Mesh2_node_y"] = xr.DataArray(
-                data=ext_ds.coordx,
-                dims=["nMesh2_node"],
-                attrs={
-                    "standard_name": "lattitude",
-                    "long_name": "latitude of mesh nodes",
-                    "units": "degrees_north",
-                })
-        elif key == "coordz":
-            if ext_ds.dims['num_dim'] > 2:
-                ds["Mesh2_node_z"] = xr.DataArray(
-                    data=ext_ds.coordx,
-                    dims=["nMesh2_node"],
-                    attrs={
-                        "standard_name": "spherical",
-                        "long_name": "elevation",
-                        "units": "degree",
-                    })
-        elif "connect" in key:
-            # check if num face nodes is less than max.
-            if value.data.shape[1] <= max_face_nodes:
-                conn = np.full((value.data.shape[1], max_face_nodes),
-                               0,
-                               dtype=conn.dtype)
-                conn = value.data
-            else:
-                raise "found face_nodes_dim greater than nMaxMesh2_face_nodes"
-
-            # find the elem_type as etype for this element
-            for k, v in value.attrs.items():
-                if k == "elem_type":
-                    # TODO: etype if not used now, remove if it'll never be required
-                    etype = v
-
-    # outside the k,v for loop
-    # set the face nodes data compiled in "connect" section
-
-    # standardize fill values and data type face nodes
-    face_nodes = _replace_fill_values(grid_var=conn[:] - 1,
-                                      original_fill=-1,
-                                      new_fill=INT_FILL_VALUE,
-                                      new_dtype=INT_DTYPE)
-
-    ds["Mesh2_face_nodes"] = xr.DataArray(
-        data=face_nodes,
-        dims=["nMesh2_face", "nMaxMesh2_face_nodes"],
-        attrs={
-            "cf_role":
-                "face_node_connectivity",
-            "_FillValue":
-                INT_FILL_VALUE,
-            "start_index":
-                INT_DTYPE(
-                    0)  # NOTE: This might cause an error if numbering has holes
-        })
-    print("Finished reading exodus file.")
-
-    if ext_ds.dims['num_dim'] > 2:
-        # set coordinates
-        ds = ds.set_coords(["Mesh2_node_x", "Mesh2_node_y", "Mesh2_node_z"])
-    else:
-        ds = ds.set_coords(["Mesh2_node_x", "Mesh2_node_y"])
-
-    return ds
+    
+    # Create new dataset for UGRID format
+    ugrid_ds = xr.Dataset()
+    
+    # Copy all original data variables and coordinates
+    for var_name, var in ext_ds.data_vars.items():
+        ugrid_ds[var_name] = var
+    for coord_name, coord in ext_ds.coords.items():
+        ugrid_ds[coord_name] = coord
+    
+    # Copy attributes
+    ugrid_ds.attrs.update(ext_ds.attrs)
+    
+    # Extract coordinate data
+    if "coord" in ext_ds:
+        coord_data = ext_ds["coord"]
+        num_dim = coord_data.sizes["num_dim"]
+        num_nodes = coord_data.sizes["num_nodes"]
+        
+        # Create coordinate variables
+        ugrid_ds[ds_var_names["Mesh2_node_x"]] = xr.DataArray(
+            coord_data[0, :].values, dims=["nMesh2_node"]
+        )
+        ugrid_ds[ds_var_names["Mesh2_node_y"]] = xr.DataArray(
+            coord_data[1, :].values, dims=["nMesh2_node"]
+        )
+        
+        if num_dim == 3:
+            ugrid_ds[ds_var_names["Mesh2_node_z"]] = xr.DataArray(
+                coord_data[2, :].values, dims=["nMesh2_node"]
+            )
+    
+    # Process connectivity blocks
+    connect_blocks = []
+    max_nodes_per_face = 0
+    
+    # Find all connectivity blocks
+    block_num = 1
+    while f"connect{block_num}" in ext_ds:
+        connect_var = ext_ds[f"connect{block_num}"]
+        # Convert from 1-based to 0-based indexing
+        connect_data = connect_var.values - 1
+        connect_blocks.append(connect_data)
+        max_nodes_per_face = max(max_nodes_per_face, connect_data.shape[1])
+        block_num += 1
+    
+    if connect_blocks:
+        # Combine all connectivity blocks
+        total_faces = sum(block.shape[0] for block in connect_blocks)
+        
+        # Create face node connectivity array with fill values
+        face_nodes = np.full((total_faces, max_nodes_per_face), INT_FILL_VALUE, dtype=INT_DTYPE)
+        
+        face_idx = 0
+        for block in connect_blocks:
+            num_faces_in_block = block.shape[0]
+            num_nodes_in_block = block.shape[1]
+            
+            # Copy connectivity data
+            face_nodes[face_idx:face_idx + num_faces_in_block, :num_nodes_in_block] = block
+            face_idx += num_faces_in_block
+        
+        # Create face nodes variable
+        ugrid_ds[ds_var_names["Mesh2_face_nodes"]] = xr.DataArray(
+            face_nodes, 
+            dims=["nMesh2_face", "nMaxMesh2_face_nodes"]
+        )
+        
+        # Create dimension variable for max face nodes
+        ugrid_ds[ds_var_names["nMaxMesh2_face_nodes"]] = xr.DataArray(
+            np.arange(max_nodes_per_face), dims=["nMaxMesh2_face_nodes"]
+        )
+    
+    # Create Mesh2 topology variable
+    mesh2_attrs = {
+        "cf_role": "mesh_topology",
+        "topology_dimension": num_dim if "coord" in ext_ds else 2,
+        "node_coordinates": f"{ds_var_names['Mesh2_node_x']} {ds_var_names['Mesh2_node_y']}",
+        "face_node_connectivity": ds_var_names["Mesh2_face_nodes"]
+    }
+    
+    if num_dim == 3 and "coord" in ext_ds:
+        mesh2_attrs["node_coordinates"] += f" {ds_var_names['Mesh2_node_z']}"
+    
+    ugrid_ds[ds_var_names["Mesh2"]] = xr.DataArray(
+        data=0,  # Dummy scalar data
+        attrs=mesh2_attrs
+    )
+    
+    # Replace fill values using the helper function
+    ugrid_ds = _replace_fill_values(ugrid_ds)
+    
+    return ugrid_ds
 
 
 def _encode_exodus(ds, ds_var_names, outfile=None):
